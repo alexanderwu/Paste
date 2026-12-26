@@ -1,51 +1,59 @@
-# Paste — MVP implementation plan
+# Paste — MVP plan
 
-Paste is a working name for a local desktop snippet library. Choose one folder, type to find a file, then click or press Enter. Text and images go to the clipboard. Other files are revealed in the file manager. Return focus to the form and press Ctrl+V. Pinning keeps the library visible while the form has focus.
+A local desktop snippet library for personal use on one Windows 11 x64 PC. Choose a folder, type to find a file, then click or press Enter. Text and images go to the clipboard; other files are revealed in File Explorer. Pinning keeps the window above the form you are filling in, where you paste with Ctrl+V.
 
-**Release targets** are Windows 10/11 and Linux in a Wayland session with XWayland available. Confirm the intended Linux desktop and compositor in M0. Native Wayland pinning is outside the initial support promise.
+**In scope:** live folder updates, editable titles and tags, usage ranking, keyboard control while focused. Files are the source of truth and are edited in an external editor.
 
-**Scope** includes live folder updates, editable titles and tags, usage ranking, and customizable shortcuts while focused. Files remain authoritative. Use an external editor for content changes. Defer multiple roots, cloud sync, body search, rich text, placeholders, import, clipboard capture, global hotkeys, automatic paste, compact mode and macOS.
+**Deferred:** Settings screen, shortcut rebinding, formal benchmarks, multiple roots, OneDrive or network folders, body search, rich text, placeholders, import, clipboard capture, global hotkeys, automatic paste, compact mode, code signing, other platforms.
 
-## 1. Prove platform support first
+## 1. Stack
 
-B-PLAN.md reports successful pinning and clipboard tests on Ubuntu 24.04 with X11 and Mutter. Those results cover one setup. Windows and a real Wayland session still need direct checks. Treat dependency source observations as hypotheses until verified with the locked build.
+- **App:** Tauri v2 and Rust, with Svelte 5, TypeScript and Vite. Use plain Svelte, not SvelteKit, for the single window.
+- **Bun** is the package manager and script runner. It is build-time only and does not ship in the app. Pin it with `packageManager` and commit `bun.lock`. Add `@tauri-apps/cli` as a dev dependency.
+- **Rust crates:** notify, notify-debouncer-full, BLAKE3, image, nucleo-matcher, serde_json, arboard. Use Tauri plugins for single instance, folder selection and reveal. Call arboard directly because its Windows API can exclude clipboard history.
+- **Checks:** `bun run check` runs svelte-check, clippy and Rust tests. There is no CI because the repository has no remote.
 
-- **Linux** — Prefer X11 within GTK before Tauri starts, for example via `gdk::set_allowed_backends("x11,*")`. Verify the actual backend. Avoid exporting a forced backend to launched editors. With native Wayland fallback, disable pinning and explain why. Record any required compositor rule. Check clipboard retention after exit and document limitations. For blank WebKitGTK windows test `WEBKIT_DISABLE_DMABUF_RENDERER=1` as a troubleshooting option.
-- **Windows** — Test a native build on Windows 10 and 11. Bootstrap WebView2 when absent. Check PNG transparency and the clipboard formats actually offered to browsers and Word. WSLg cannot establish native window behavior.
-- **Pass condition** — Toggle pin on and off over a focused browser. Verify the window stays above it when pinned and can be covered when unpinned. Paste multiline text into a form and a transparent PNG into an image-capable editor in the browser. On Linux use a native Wayland browser. Record OS, compositor, backend, browser, versions and outcomes. If the required desktop fails, resolve the workaround or explicitly revise support before M1. Disabling the pin provides a fallback. The release check still requires working pinning.
+Checked on this PC on 2026-12-26: Rust 1.92.0 (MSVC), Visual Studio 18 C++ tools, WebView2 159 and Bun 1.3.14. A sample Tauri and Svelte app built with Bun. Develop natively, not in WSL.
+
+Git has `core.autocrlf=true`, so mark test fixtures `-text` in `.gitattributes` before committing any.
 
 ## 2. Files and actions
 
-Scan recursively at launch and on root changes. Skip hidden entries, editor backups and temporary files (`*~`, `~$*`, `*.swp`, `*.tmp`, `Thumbs.db`), the app's own store and recovery files, symlinks and junctions. Only index regular files. Report unreadable locations without treating their contents as deleted.
+Scan recursively. Index regular files only. Skip:
 
-The following limits and copy preferences are proposed defaults. Apply the rules in order.
+- symlinks and junctions
+- dot-prefixed names and files with the Hidden or System attribute
+- `*~`, `~$*`, `*.swp`, `*.tmp`, `Thumbs.db`, `desktop.ini` and the app's own files
+
+Report unreadable locations without treating their contents as deleted. Apply these rules in order:
 
 | Kind | Identification | Click or Enter |
 |---|---|---|
-| Image | Case-insensitive PNG, JPG, JPEG, GIF or WebP extension, at most 20 MiB, successful bounded decode | Copy RGBA pixels from the first frame |
-| Text | Any remaining non-image candidate up to 1 MiB, valid UTF-8 throughout and no NUL bytes, including extensionless files | Copy plain text after removing a leading UTF-8 BOM |
-| Other | Includes invalid or oversized images, invalid text even with a .txt extension, and all other unsupported files | Reveal in the file manager |
+| Image | PNG, JPG, JPEG, GIF or WebP extension (any case), at most 20 MiB, decodes within 64 MiB of RGBA | Copy first frame as RGBA |
+| Text | Any remaining non-image file up to 1 MiB, valid UTF-8, no NUL bytes, any or no extension | Copy as plain text without a leading BOM |
+| Other | Everything else, including invalid or oversized images | Reveal in File Explorer |
 
-- Enforce a separate decoded image budget (proposed 64 MiB of RGBA) and decoder allocation limits before large allocations. Limit concurrent decoding. Use bounded thumbnails and text previews.
-- Preserve whitespace by default. Offer an option to strip exactly one final line break for form fields. Treat CRLF as one break. Preserve interior breaks and all other whitespace.
-- On activation, resolve the ID against the current root, recheck containment and type, and read current bytes within limits. If the file vanished, changed kind or cannot be read, show an error and refresh the row. Never silently substitute a different action.
-- Show brief feedback for a successful copy or reveal. Count each successful primary activation once. Menu commands equivalent to the primary action count too. Failed actions, browsing, editing and copying paths do not affect ranking.
+- Set decoder limits before allocating. Limit concurrent decoding and bound thumbnails and previews.
+- Preserve whitespace. If `trimFinalLineBreak` is on, remove exactly one final line break, counting CRLF as one.
+- On activation, resolve the ID, recheck that the file is inside the root and its kind is unchanged, then read current bytes. If anything changed, show an error and refresh the row. Never substitute another action.
+- Retry briefly when another process holds the clipboard, then report failure.
+- Show feedback on success. Count each successful primary action, or its menu equivalent, once. Nothing else affects ranking.
 
-## 3. Find and manage snippets
+## 3. Interface
 
-**Titles and tags.** Use a nonblank override or the filename without its final extension. Derive tags from each parent below the root. Trim and lowercase tags, preserve internal spaces and deduplicate the union of folder and manual tags. Removing a manual tag cannot hide a derived tag.
+**Titles and tags.** The title is a nonblank override or the filename without its final extension. Tags combine each parent folder below the root with manual tags, trimmed, lowercased and deduplicated. Folder tags cannot be removed.
 
-**Search.** Combine exact tag filters with AND. For example, `#"work history" #personal cvr ltr` requires both tags and matches the title “Cover letter” by ordered characters. Chips insert or remove quoted filters as needed. Match remaining terms case-insensitively against the title using nucleo-matcher. Test gaps explicitly. Arbitrary spelling correction is outside the MVP.
+**Search.** Tag filters are exact and combined with AND. Remaining terms fuzzy-match the title, ignoring case. For example, `#"work history" #personal cvr ltr` needs both tags and matches “Cover letter”. Clicking a tag chip toggles its filter. No spelling correction.
 
-**Ranking.** Start with the proposed usage score, `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, zero for unused items. For empty and tag-only queries sort by descending usage. For title queries sort by descending fuzzy score, then usage for equal scores. Break remaining ties by title and relative path. Test whether exact ties give usage enough influence before widening the tie range. Freeze usage-driven ordering until the query or filters change. Keep selection by ID across live refreshes and discard late search responses.
+**Ranking.** Usage score is `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, or zero if unused. Without title terms, sort by usage. With them, sort by fuzzy score, then usage. Break ties by title, then path. Keep the order fixed until the query changes, keep selection by ID across refreshes and discard late search responses.
 
-**Window.** Keep search, a pin toggle and tag chips above the list. Show selection, title, type, tags and a thumbnail for images. Distinguish duplicate titles by folder. Label reveal-only rows clearly. Offer the first few lines of text on hover or keyboard request. Restore the saved pin preference when supported. Keep dialogs above the main window.
+**Window.** Show search, pin toggle and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore the pin state on launch. Keep dialogs above the main window.
 
-**Context menu.** Offer Copy contents for text and images, Copy path (native absolute path), Open location, Properties and, for text only, Open in external editor. Properties edits title and manual tags and shows derived tags, relative and absolute paths, kind, size, modification time, uses and last use.
+**Context menu.** Copy contents, Copy path (backslashes, no `\\?\` prefix), Open location, Edit externally (text only) and Properties. Properties edits title and manual tags, and shows folder tags, paths, kind, size, modified time, uses and last use.
 
-**Focused shortcuts.** Typing on the main list focuses search. Respect text fields and modal dialogs. Settings supports rebinding, conflict detection and reset. Suppress webview defaults for handled keys, including Print.
+**Shortcuts** are fixed. Typing in the list focuses search. Respect text fields and dialogs. Disable WebView2 accelerator keys so these reach the app, while keeping text editing keys.
 
-| Action | Proposed default |
+| Action | Key |
 |---|---|
 | Focus search | Ctrl+F |
 | Move selection | Up / Down, Page Up / Page Down |
@@ -55,72 +63,72 @@ The following limits and copy preferences are proposed defaults. Apply the rules
 | Edit externally | Ctrl+E |
 | Properties | Alt+Enter |
 | Pin | Ctrl+P |
-| Settings | Ctrl+, |
-| Close active dialog first, otherwise clear search | Esc |
+| Open settings file | Ctrl+, |
+| Close dialog, otherwise clear search | Esc |
 
-On first run offer a folder picker. Distinguish an empty library from no matches, with actions to open the folder or clear filters respectively. For an unavailable root, offer Retry or Choose folder. Surface copy, editor, watcher and save failures with actionable messages.
+**States.** Offer a folder picker on first run. An empty library offers to open the folder; no matches offers to clear filters; an unavailable root offers Retry or Choose folder. Show actionable copy, editor, watcher and save errors.
 
-## 4. Architecture and storage
+## 4. Architecture and safety
 
-Use Tauri v2 with Rust and a proposed Svelte 5, TypeScript and Vite frontend. Verify toolchain minimums and package licenses against pinned dependencies in M0.
+- Rust owns scanning, search, files, clipboard, storage and process launch. The webview gets no filesystem or shell permission, a restrictive CSP, local assets only and no network access. Render snippets as plain text and never log their contents.
+- Commands: `search(query)`, `activate(id)`, `get_properties(id)`, `set_metadata(id, title, tags)`, `copy_path(id)`, `reveal(id)`, `open_in_editor(id)`, `set_pinned(bool)`, `choose_root()`, `open_settings()`. Events: `library-changed`, `library-status`. Never accept paths or command strings from the frontend.
+- **Editor:** launch the `editor` setting if present. Otherwise use the `.exe` that Windows associates with `.txt`, found with `AssocQueryStringW` (currently Sublime Text), and fall back to `%SystemRoot%\System32\notepad.exe`. Accept only `.exe` editors. Pass the file path as a separate argument. Never use a shell or open the file by its own association, since that would run a `.bat` or `.js` snippet. Rely on the watcher, not editor exit, to detect edits.
 
-- Rust owns scanning, search, file access, clipboard, settings and process launch. Use notify with notify-debouncer-full, BLAKE3, image, nucleo-matcher and serde_json. Use Tauri plugins for single instance, folder selection, clipboard and reveal.
-- Give the webview no filesystem or shell permissions. Use a restrictive content security policy, local assets and no runtime network requests. Render snippets as plain text. Keep contents out of logs.
-- Expose search(query), activate(id), get_properties(id), set_metadata(id, title, tags), copy_path(id), reveal(id), open_in_editor(id), set_pinned(bool), choose_root() and validated settings commands. Use native pickers for root and editor selection. Reject arbitrary paths and command strings from the frontend. Emit library-changed and library-status events.
-- Launch a trusted text editor directly with the validated absolute path as a separate argument. Default to Notepad on Windows and a verified text editor on Linux. If unavailable, prompt for one. Never invoke a shell or dispatch the file by association, even for text such as .bat or .js.
+## 5. Storage
 
-### One versioned library.json in Tauri's app_config_dir
+Both files live in `%APPDATA%\<identifier>`. They are separate so that the app never overwrites manual edits.
 
-| Stored data | Fields |
+**`settings.json`** is edited by hand and read at launch. The app creates it with defaults if absent and never rewrites it. If it is invalid, show the error and use defaults for that session.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `excludeFromClipboardHistory` | `false` | When `true`, keeps copied text, images and paths out of Win+V history |
+| `trimFinalLineBreak` | `false` | Removes one final line break when copying text |
+| `editor` | `null` | Full path to an `.exe`; `null` uses the `.txt` default |
+
+**`library.json`** is written only by the app.
+
+| Level | Fields |
 |---|---|
-| Top level | version, root, settings, items keyed by stable UUID |
-| Settings | pin preference, shortcuts, editor, trimFinalLineBreak |
+| Top | version, root, pinned, items keyed by UUID |
 | Item | relative path, optional title, manual tags, optional BLAKE3 hash, size, uses, lastUsed, missingSince |
 
-Store UTC timestamps and slash-separated relative paths. Keep a path-to-ID index, preserving display spelling and handling Windows case-only changes. Derive folder tags, kind and previews from disk. Hash eligible copyable files in background workers. Invalidate stale hashes on change. Files without a reliable hash rely on path or verified rename evidence.
+- Store UTC times and slash-separated relative paths. Compare paths case-insensitively but keep their spelling. Derive folder tags, kind and previews from disk.
+- Hash copyable files in the background and discard hashes when files change.
+- Serialize saves. Debounce usage writes by about 500 ms and flush on exit. Write a temporary file beside the store and replace atomically, retrying briefly on sharing violations.
+- Keep a last-known-good backup and validate the version on load. Preserve a corrupt store and offer the backup. If neither loads, require an explicit reset before writing.
+- On root change, ask whether the library moved or is new. Keep IDs for a move and archive the old store for a new library. Stop the old watcher and discard its late events.
 
-Allow one writer. Serialize saves, debounce usage writes by about 500 ms and flush pending changes on exit. Write a same-directory temporary file and atomically replace the store. Keep a last-known-good backup. Validate versions and migrations before saving. Preserve a corrupt original, offer backup recovery and report failures. If neither copy loads, require explicit reset before writing.
+## 6. Reconcile with disk
 
-When changing roots, ask whether the library moved or is new. Preserve IDs for a move. Archive the old store before starting a new library. Stop the old watcher and discard late events and results from that root.
+Start watching before the initial scan, then replay queued changes. Compare debounced batches with the actual filesystem state. Rescan on startup, watcher overflow, errors and reconnection. Keep search usable throughout. Windows may report a move between folders as a remove and an add, and may drop events on overflow; verify how notify reports that.
 
-## 5. Reconcile against disk
+1. If the root is unavailable, pause missing-file updates and pruning. Never infer deletion from unreadable folders.
+2. Paths still present keep their ID and metadata, even if an editor replaced the file. Refresh contents and derived fields.
+3. Apply a paired rename only if the old path is gone and the new one is eligible and unclaimed. Extend folder moves to their contents and recalculate folder tags.
+4. Compare all missing records with new paths. Transfer metadata only when a nonempty content hash matches exactly one of each. Leave ambiguous matches separate.
+5. Give other new files fresh IDs. Hide missing items, record `missingSince` once and prune after 30 days, excluding root outages.
 
-Start watching before the initial scan and replay queued changes. Reconcile debounced batches against the final filesystem state. Rescan on startup, watcher overflow, errors and reconnection. Keep search usable during background work.
+A file both moved and edited while the app is closed may appear as new. A different file placed at the same path inherits the old metadata. Both are accepted.
 
-1. If the root is unavailable, suspend missing-file updates and pruning. Exclude unreadable subtrees from deletion decisions. Retry and reconcile after recovery.
-2. Preserve IDs and metadata for paths still present, including editor replacements. Refresh changed contents and derived fields.
-3. Apply paired renames only when the old path disappeared and the new path is eligible and unclaimed. Expand directory moves to descendants and recalculate folder tags.
-4. Include newly absent paths and previously missing records in the same comparison. Transfer metadata by nonempty content hash only for a unique one-to-one match between missing and new paths. Leave ambiguous matches separate. Hash equality is a heuristic and can mistake an identical replacement for a move.
-5. Assign fresh IDs to unmatched additions. Hide absent items, record missingSince once and prune after 30 days of confirmed absence, excluding root outages. Publish the reconciled batch.
+## 7. Milestones
 
-A file moved and edited while closed may appear as new. Retaining the old record during the grace period limits immediate loss. Same-path replacements intentionally inherit metadata.
-
-## 6. Delivery and acceptance
-
-Run automated checks in Windows and Linux CI from M0. Record desktop checks separately on each target. Performance figures are proposed budgets pending a measured baseline.
-
-| Stage | Deliverable and exit checks |
+| Stage | Done when |
 |---|---|
-| M0 — Platform proof | Scaffold, lock dependencies, build on both runners and pass section 1 with fixed pin, text and PNG buttons. Confirm desktop, app identifier and frontend. |
-| M1 — Library | Picker, store, scan, watcher and status. Pass the file and recovery tests below. |
-| M2 — Find and copy | Search, chips, list, keyboard navigation, actions and usage. Verify the example query, stable ordering after copy, live edits and performance budgets. |
-| M3 — Manage | Properties, context menu, editor, pin persistence and Settings. Verify conflict handling, reset, dialog focus, error states and safe editor launch. |
-| M4 — Release | Produce Windows NSIS, Linux .deb and AppImage builds in CI. Install on clean targets, repeat platform checks, test high DPI and keyboard-only use, and complete a sample application form with synthetic data. |
+| M0 — Platform proof | Scaffold builds in debug and release. Fixed pin, text and PNG buttons pass the desktop check. App identifier chosen. |
+| M1 — Library | Picker, storage, scan, watcher and status work. File and recovery tests pass. |
+| M2 — Find and copy | Search, chips, list, keyboard, actions and usage work. Order stays stable after a copy. Search feels instant with 5,000 files and background work does not block it. |
+| M3 — Manage | Properties, context menu, editor, pin restore and settings file work, including dialog focus and error states. |
+| M4 — Install | Per-user NSIS installer installs, upgrades without losing data and uninstalls. Desktop check repeated on the installed app, plus 150% scaling and keyboard-only use. |
 
-### Regression checklist
+**Desktop check.** Pin and unpin over a normal and a maximized browser: the window stays on top only when pinned. Paste multiline text and a transparent PNG into Chrome, Firefox, Edge and Word. Confirm clipboard contents survive app exit, and that Win+V respects `excludeFromClipboardHistory`. Fix any M0 failure before M1. Pinning over exclusive fullscreen or elevated windows is not supported.
 
-- [ ] Check BOM, CRLF, optional trimming, invalid UTF-8, late NUL, exact size boundaries, corrupt images, large decoded images, transparency and animated first frames.
-- [ ] Check temp-file replacement and backup save (`a → a~` followed by a new `a`). The original path keeps its ID, title, tags and usage.
-- [ ] Check direct, split-event, offline, directory and case-only renames, move outside root, duplicate hashes, empty files, inaccessible subtrees, overflow and pruning with a simulated clock.
-- [ ] Check config round-trip, migration, interrupted writes, corrupt primary and backup, second launch, root changes and unavailable-root recovery.
-- [ ] Check quoted tags, AND filters, title overrides, deterministic ties and decay with a fixed clock. Verify failed copies leave usage unchanged.
-- [ ] Check stale IDs, links outside the root, paths with spaces and harmless .bat and .js fixtures. Verify editor display without execution.
-- [ ] Paste into Firefox and a Chromium browser on both targets, plus Edge and Word on Windows. Check pinning over a focused form and clipboard behavior after exit.
+### Regression tests
 
-### Performance protocol
-
-Use a documented 5,000-file fixture with mixed text, images and other files. Record hardware, storage, build and cache state. Measure Rust search separately from keystroke-to-visible-results. Target p95 below 5 ms for Rust as a stretch goal and below 50 ms end to end. Target a searchable list within 1.5 seconds on warm startup. Report cold startup separately. Verify background hashing and thumbnail generation do not block interaction.
-
-## 7. Decisions to validate
-
-Confirm the target Wayland compositor and acceptable window rules first. Before release, review the proposed file limits, optional newline trimming, ranking behavior and performance budgets against representative workflows. Finalize the name, identifier and icon before distributing installers.
+- [ ] **Content:** BOM, CRLF, trimming, invalid UTF-8, late NUL, exact size limits, corrupt and oversized images, transparency, animated first frame.
+- [ ] **Editor saves:** temporary-file replacement and backup save (`a → a~`, then a new `a`) keep ID, title, tags and usage.
+- [ ] **Moves:** direct, split-event, offline, folder and case-only renames, moves outside the root, duplicate hashes, empty files.
+- [ ] **Disk:** unreadable folders, locked files, paths over 260 characters, watcher overflow, pruning with a simulated clock.
+- [ ] **Storage:** round trip, interrupted write, corrupt store and backup, invalid settings, second launch, root change and outage.
+- [ ] **Search:** quoted tags, AND filters, title overrides, stable ties, decay with a fixed clock, failed copies not counted.
+- [ ] **Safety:** stale IDs, junctions leading outside the root, paths with spaces, harmless `.bat` and `.js` files open in the editor without running.
