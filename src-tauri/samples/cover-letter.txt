@@ -1,0 +1,7 @@
+Dear hiring team,
+
+I would love to join you.
+    This line is indented.
+
+Kind regards,
+Sam Example

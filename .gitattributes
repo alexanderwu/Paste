@@ -1,0 +1,4 @@
+# Snippet samples and fixtures must keep their exact bytes.
+/src-tauri/samples/** -text
+*.png binary
+*.ico binary

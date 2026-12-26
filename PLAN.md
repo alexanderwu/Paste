@@ -10,7 +10,7 @@ A local desktop snippet library for personal use on one Windows 11 x64 PC. Choos
 
 - **App:** Tauri v2 and Rust, with Svelte 5, TypeScript and Vite. Use plain Svelte, not SvelteKit, for the single window.
 - **Bun** is the package manager and script runner. It is build-time only and does not ship in the app. Pin it with `packageManager` and commit `bun.lock`. Add `@tauri-apps/cli` as a dev dependency.
-- **Rust crates:** notify, notify-debouncer-full, BLAKE3, image, nucleo-matcher, serde_json, arboard. Use Tauri plugins for single instance, folder selection and reveal. Call arboard directly because its Windows API can exclude clipboard history.
+- **Rust crates:** notify, notify-debouncer-full, BLAKE3, image, nucleo-matcher, serde_json, clipboard-win. Use Tauri plugins for single instance, folder selection and reveal. Use clipboard-win rather than arboard, which ignores the clipboard history exclusion for images (checked in 3.7.0).
 - **Checks:** `bun run check` runs svelte-check, clippy and Rust tests. There is no CI because the repository has no remote.
 
 Checked on this PC on 2026-12-26: Rust 1.92.0 (MSVC), Visual Studio 18 C++ tools, WebView2 159 and Bun 1.3.14. A sample Tauri and Svelte app built with Bun. Develop natively, not in WSL.
