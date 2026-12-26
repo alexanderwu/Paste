@@ -1,0 +1,110 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { activate, search, setPinned, type Snippet, type Status } from "./api";
+  import { actionFor, keepSelection, moveSelection } from "./shortcuts";
+
+  let query = $state("");
+  let items = $state.raw<Snippet[]>();
+  let wantedId = $state<string>();
+  let pinned = $state(false);
+  let status = $state.raw<Status>({ text: "" });
+  let input: HTMLInputElement;
+
+  const selectedId = $derived(keepSelection(items ?? [], wantedId));
+
+  $effect(() => {
+    let stale = false;
+    search(query).then(
+      (results) => {
+        if (!stale) items = results;
+      },
+      (e) => {
+        if (!stale) status = { text: String(e), error: true };
+      },
+    );
+    return () => (stale = true);
+  });
+
+  onMount(() => input.focus());
+
+  async function copy(item: Snippet) {
+    wantedId = item.id;
+    try {
+      await activate(item.id);
+      status = { text: `Copied “${item.title}”` };
+    } catch (e) {
+      status = { text: String(e), error: true };
+    }
+  }
+
+  async function togglePin() {
+    try {
+      await setPinned(!pinned);
+      pinned = !pinned;
+    } catch (e) {
+      status = { text: String(e), error: true };
+    }
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    const action = actionFor(e);
+    if (!action) return;
+    e.preventDefault();
+    switch (action) {
+      case "focus-search":
+        return input.select();
+      case "pin":
+        return togglePin();
+      case "clear":
+        query = "";
+        return;
+      case "up":
+        wantedId = moveSelection(items ?? [], selectedId, -1);
+        return;
+      case "down":
+        wantedId = moveSelection(items ?? [], selectedId, 1);
+        return;
+      case "activate": {
+        const item = items?.find((item) => item.id === selectedId);
+        if (item) copy(item);
+      }
+    }
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+<main>
+  <header>
+    <input
+      type="search"
+      placeholder="Search snippets"
+      aria-label="Search snippets"
+      bind:this={input}
+      bind:value={query}
+    />
+    <button class="pin" aria-pressed={pinned} onclick={togglePin}>
+      {pinned ? "Pinned" : "Pin"}
+    </button>
+  </header>
+
+  <ul aria-label="Snippets">
+    {#each items as item (item.id)}
+      <li>
+        <button
+          class="row"
+          tabindex="-1"
+          aria-current={item.id === selectedId}
+          onclick={() => copy(item)}
+        >
+          <span>{item.title}</span>
+          <span class="kind">{item.kind}</span>
+        </button>
+      </li>
+    {:else}
+      {#if items}<li class="empty">No matches</li>{/if}
+    {/each}
+  </ul>
+
+  <p class={["status", { error: status.error }]} role="status">{status.text}</p>
+</main>

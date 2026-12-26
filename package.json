@@ -9,15 +9,18 @@
     "build": "vite build",
     "tauri": "tauri",
     "check": "bun run check:ui && bun run check:rust",
-    "check:ui": "tsc --noEmit",
+    "check:ui": "svelte-check --fail-on-warnings",
     "check:rust": "cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2",
-    "typescript": "^7.1.2",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "~6.0.3",
     "vite": "^8"
   }
 }
