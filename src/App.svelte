@@ -8,7 +8,7 @@
   let items = $state.raw<Snippet[]>();
   let wantedId = $state<string>();
   let pinned = $state(false);
-  let opacity = $state(100);
+  let opacity = $state(Number(localStorage.getItem("opacity")) || 100);
   let status = $state.raw<Status>({ text: "" });
   let input: HTMLInputElement;
 
@@ -27,7 +27,12 @@
     return () => (stale = true);
   });
 
-  onMount(() => input.focus());
+  $effect(() => localStorage.setItem("opacity", String(opacity)));
+
+  onMount(() => {
+    input.focus();
+    if (localStorage.getItem("pinned") === "true") togglePin();
+  });
 
   async function copy(item: Snippet) {
     wantedId = item.id;
@@ -47,6 +52,7 @@
     try {
       await setPinned(!pinned);
       pinned = !pinned;
+      localStorage.setItem("pinned", String(pinned));
     } catch (e) {
       showError(e);
     }

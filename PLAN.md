@@ -47,7 +47,7 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 **Ranking.** Usage score is `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, or zero if unused. Without title terms, sort by usage. With them, sort by fuzzy score, then usage. Break ties by title, then path. Keep the order fixed until the query changes, keep selection by ID across refreshes and discard late search responses.
 
-**Window.** A custom title bar holds a right-aligned opacity slider (20–100%), pin toggle, minimize, maximize and close. Show search and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore the pin state on launch. Keep dialogs above the main window.
+**Window.** A custom title bar holds a right-aligned opacity slider (20–100%), pin toggle, minimize, maximize and close. Show search and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore pin, opacity and window size and position on launch. Keep dialogs above the main window.
 
 **Context menu.** Copy contents, Copy path (backslashes, no `\\?\` prefix), Open location, Edit externally (text only) and Properties. Properties edits title and manual tags, and shows folder tags, paths, kind, size, modified time, uses and last use.
 
@@ -76,9 +76,9 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 ## 5. Storage
 
-Both files live in `%APPDATA%\<identifier>`. They are separate so that the app never overwrites manual edits.
+Both files live in `%APPDATA%\<identifier>`. They are separate so that the app never overwrites manual edits. Pin and opacity are kept in the webview's local storage, and window size and position by the Tauri window-state plugin; losing them is harmless.
 
-**`settings.json`** is edited by hand and read at launch. The app creates it with defaults if absent and never rewrites it. If it is invalid, show the error and use defaults for that session.
+**`settings.json`** is edited by hand and read at launch. The app creates it with defaults if absent and never rewrites it. If it is invalid, copying fails with the error until it is fixed, so a privacy setting is never silently ignored.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -90,14 +90,14 @@ Both files live in `%APPDATA%\<identifier>`. They are separate so that the app n
 
 | Level | Fields |
 |---|---|
-| Top | version, root, pinned, items keyed by UUID |
+| Top | version, root, items keyed by UUID |
 | Item | relative path, optional title, manual tags, optional BLAKE3 hash, size, uses, lastUsed, missingSince |
 
 - Store UTC times and slash-separated relative paths. Compare paths case-insensitively but keep their spelling. Derive folder tags, kind and previews from disk.
 - Hash copyable files in the background and discard hashes when files change.
 - Serialize saves. Debounce usage writes by about 500 ms and flush on exit. Write a temporary file beside the store and replace atomically, retrying briefly on sharing violations.
 - Keep a last-known-good backup and validate the version on load. Preserve a corrupt store and offer the backup. If neither loads, require an explicit reset before writing.
-- On root change, ask whether the library moved or is new. Keep IDs for a move and archive the old store for a new library. Stop the old watcher and discard its late events.
+- Changing the root comes after M1. When it does, ask whether the library moved or is new. Keep IDs for a move and archive the old store for a new library. Stop the old watcher and discard its late events.
 
 ## 6. Reconcile with disk
 
@@ -118,7 +118,7 @@ A file both moved and edited while the app is closed may appear as new. A differ
 | M0 — Platform proof | Scaffold builds in debug and release. Fixed pin, text and PNG buttons pass the desktop check. App identifier chosen. |
 | M1 — Library | Picker, storage, scan, watcher and status work. File and recovery tests pass. |
 | M2 — Find and copy | Search, chips, list, keyboard, actions and usage work. Order stays stable after a copy. Search feels instant with 5,000 files and background work does not block it. |
-| M3 — Manage | Properties, context menu, editor, pin restore and settings file work, including dialog focus and error states. |
+| M3 — Manage | Properties, context menu, editor, root change and settings file work, including dialog focus and error states. |
 | M4 — Install | Per-user NSIS installer installs, upgrades without losing data and uninstalls. Desktop check repeated on the installed app, plus 150% scaling and keyboard-only use. |
 
 **Desktop check.** Pin and unpin over a normal and a maximized browser: the window stays on top only when pinned. Paste multiline text and a transparent PNG into Chrome, Firefox, Edge and Word. Confirm clipboard contents survive app exit, and that Win+V respects `excludeFromClipboardHistory`. Fix any M0 failure before M1. Pinning over exclusive fullscreen or elevated windows is not supported.

@@ -7,6 +7,7 @@ mod snippets;
 use settings::Settings;
 use snippets::Snippet;
 use tauri::{Manager, State, WebviewWindow};
+use tauri_plugin_window_state::StateFlags;
 
 /// Settings are read once at launch. A load error is kept so that copying can
 /// report it instead of silently ignoring a privacy setting.
@@ -32,7 +33,11 @@ fn set_pinned(pinned: bool, window: WebviewWindow) -> Result<(), String> {
 }
 
 fn main() {
+    let window_state = tauri_plugin_window_state::Builder::new()
+        .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+        .build();
     tauri::Builder::default()
+        .plugin(window_state)
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("settings.json");
             app.manage(LoadedSettings(settings::load(&path)));
