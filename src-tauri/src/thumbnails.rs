@@ -21,7 +21,7 @@ static SLOTS: [Mutex<()>; 4] = [const { Mutex::new(()) }; 4];
 pub struct Thumbnails(Mutex<HashMap<String, Vec<u8>>>);
 
 impl Thumbnails {
-    /// The key is a snippet's `thumbnail` field: its ID, `?` and its version.
+    /// The key is a snippet's ID, `?` and its `modified` field.
     pub fn respond(&self, library: &Library, key: &str) -> Response<Vec<u8>> {
         match self.get(library, key) {
             Some(png) => Response::builder()

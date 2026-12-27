@@ -51,6 +51,15 @@ main {
   padding: 0;
 }
 
+.titlebar .menu {
+  margin-right: auto;
+}
+
+.titlebar .menu svg {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
 .titlebar svg {
   width: 16px;
   height: 16px;
@@ -103,6 +112,7 @@ header {
 }
 
 input[type="search"],
+input[type="text"],
 button {
   font: inherit;
   color: inherit;
@@ -221,6 +231,83 @@ ul {
   padding: 8px 10px;
 }
 
+pre {
+  flex: none;
+  /* Always the same height, so that the list does not jump. */
+  height: 74px;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 12px;
+  overflow: hidden;
+  color: var(--muted);
+  font: 12px/14.5px "Cascadia Mono", Consolas, monospace;
+}
+
+dialog {
+  width: calc(100% - 24px);
+  max-width: 480px;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 16px 16px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+dialog h2 {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 16px;
+  user-select: none;
+}
+
+dialog label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+dialog input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.primary {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+.error {
+  color: var(--error);
+}
+
 .status {
   min-height: 40px;
   margin: 0;
@@ -228,6 +315,3 @@ ul {
   border-top: 1px solid var(--border);
 }
 
-.status.error {
-  color: var(--error);
-}

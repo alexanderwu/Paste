@@ -27,18 +27,24 @@ pub struct Store {
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Item {
+pub struct Item {
     path: String,
+    /// Replaces the title from the filename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Tags added by hand. Folder tags come from the path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file_id: Option<String>,
     /// Seconds since 1970, UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     missing_since: Option<u64>,
     #[serde(default)]
-    uses: u32,
+    pub uses: u32,
     /// Seconds since 1970, UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_used: Option<u64>,
+    pub last_used: Option<u64>,
 }
 
 impl Default for Store {
@@ -148,6 +154,17 @@ pub fn now() -> u64 {
 impl Store {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("the store is plain data")
+    }
+
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.items.get(id)
+    }
+
+    /// Says whether the item exists.
+    pub fn set_metadata(&mut self, id: &str, title: Option<String>, tags: Vec<String>) -> bool {
+        let item = self.items.get_mut(id);
+        item.map(|item| (item.title, item.tags) = (title, tags))
+            .is_some()
     }
 
     pub fn record_use(&mut self, id: &str, now: u64) {
@@ -283,8 +300,14 @@ mod tests {
         let ids = store.reconcile(&disk(&[("a", "1"), ("b", "2"), ("c", "3")]), 0);
         store.record_use(&ids[0], 0);
         store.record_use(&ids[0], 0);
+        assert!(store.set_metadata(&ids[0], Some("A".into()), vec!["t".into()]));
         store.record_use(&ids[1], 30 * DAY);
         store.reconcile(&disk(&[("x", "1"), ("b", "2"), ("c", "3")]), 0);
+        let item = store.item(&ids[0]).unwrap();
+        assert_eq!(
+            (item.title.as_deref(), &*item.tags),
+            (Some("A"), &["t".into()][..])
+        );
         let usage = store.usage(30 * DAY);
         assert!((usage[&ids[0]] - 3_f64.ln() / 2.0).abs() < 1e-9);
         assert!((usage[&ids[1]] - 2_f64.ln()).abs() < 1e-9);

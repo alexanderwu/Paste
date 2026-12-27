@@ -19,7 +19,7 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -44,6 +44,22 @@ enum State {
     Unavailable,
     Corrupt,
     Error,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Properties {
+    title: String,
+    file_title: String,
+    tags: Vec<String>,
+    folder_tags: Vec<String>,
+    path: PathBuf,
+    kind: Kind,
+    size: u64,
+    /// Seconds since 1970, UTC.
+    modified: Option<u64>,
+    uses: u32,
+    last_used: Option<u64>,
 }
 
 pub struct Library {
@@ -138,6 +154,10 @@ impl Library {
         let store = inner.store.as_mut();
         store.map_err(|_| "The library could not be loaded.")?.root = Some(root);
         inner.snippets.clear();
+        inner.status = Status {
+            state: State::Scanning,
+            message: String::new(),
+        };
         drop(inner);
         self.rescan();
         Ok(())
@@ -189,6 +209,64 @@ impl Library {
         }
     }
 
+    /// The first lines of a text file.
+    pub fn preview(&self, id: &str) -> Result<Option<String>, String> {
+        const LINES: usize = 4;
+        const LINE_LENGTH: usize = 200;
+        let Content::Text(text) = self.read(id)?.1 else {
+            return Ok(None);
+        };
+        let lines = text.lines().take(LINES);
+        let short: Vec<String> = lines
+            .map(|l| l.chars().take(LINE_LENGTH).collect())
+            .collect();
+        Ok(Some(short.join("\n")))
+    }
+
+    pub fn properties(&self, id: &str) -> Result<Properties, String> {
+        let (snippet, root, path) = self.find(id)?;
+        let meta = check_inside(&root, &path)
+            .and_then(|()| fs::metadata(&path))
+            .map_err(|e| self.unreadable(&snippet, &e))?;
+        let inner = self.lock();
+        let store = inner.store.as_ref().ok();
+        let item = store.and_then(|store| store.item(id));
+        let item = item.ok_or("This snippet no longer exists.")?;
+        let modified = meta.modified().ok();
+        let modified = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        Ok(Properties {
+            title: item.title.clone().unwrap_or_default(),
+            file_title: title(&snippet.path),
+            tags: item.tags.clone(),
+            folder_tags: search::folder_tags(&snippet.path),
+            path,
+            kind: snippet.kind,
+            size: meta.len(),
+            modified: modified.map(|time| time.as_secs()),
+            uses: item.uses,
+            last_used: item.last_used,
+        })
+    }
+
+    /// A blank title brings back the one from the filename.
+    pub fn set_metadata(&self, id: &str, new_title: &str, tags: &[String]) -> Result<(), String> {
+        let (snippet, _, _) = self.find(id)?;
+        let new_title = new_title.trim();
+        let new_title = (!new_title.is_empty() && new_title != title(&snippet.path))
+            .then(|| new_title.to_owned());
+        let tags = search::manual_tags(tags, &search::folder_tags(&snippet.path));
+        let known = match &mut self.lock().store {
+            Ok(store) => store.set_metadata(id, new_title, tags),
+            Err(_) => false,
+        };
+        if !known {
+            return Err("This snippet no longer exists.".into());
+        }
+        self.rescan();
+        self.save()
+            .map_err(|e| format!("Could not save the library: {e}"))
+    }
+
     fn unreadable(&self, snippet: &Snippet, error: &io::Error) -> String {
         self.rescan();
         format!("Could not read “{}”: {error}", snippet.title)
@@ -204,7 +282,8 @@ fn check_inside(root: &Path, path: &Path) -> io::Result<()> {
 
 struct Worker {
     app: AppHandle,
-    cache: Cache,
+    /// What the last scan read, and the root it belongs to.
+    cache: (PathBuf, Cache),
     /// The watched folder. A new folder at the same path has another ID.
     watched: Option<(PathBuf, FileId, RecommendedWatcher)>,
     watch_failed: Arc<AtomicBool>,
@@ -222,7 +301,7 @@ impl Worker {
     fn new(app: AppHandle) -> Self {
         Worker {
             app,
-            cache: Cache::default(),
+            cache: Default::default(),
             watched: None,
             watch_failed: Arc::default(),
         }
@@ -286,7 +365,10 @@ impl Worker {
             warnings.push(format!("Live updates are not working: {e}"));
         }
 
-        let scan = scan::scan(&root, &library.dir, &mut self.cache);
+        if self.cache.0 != root {
+            self.cache = (root.clone(), Cache::default());
+        }
+        let scan = scan::scan(&root, &library.dir, &mut self.cache.1);
         let mut inner = library.lock();
         let restored = inner.restored;
         let Ok(store) = &mut inner.store else {
@@ -297,7 +379,7 @@ impl Worker {
         }
         let result = scan.map(|scan| {
             let ids = store.reconcile(&scan, store::now());
-            (snippets(&scan, ids), scan)
+            (snippets(store, &scan, ids), scan)
         });
         drop(inner);
 
@@ -372,26 +454,42 @@ impl Worker {
     }
 }
 
-fn snippets(scan: &Scan, ids: Vec<String>) -> Vec<Snippet> {
-    let mut titles: HashMap<String, usize> = HashMap::new();
-    for file in &scan.files {
-        *titles.entry(title(&file.path).to_lowercase()).or_default() += 1;
-    }
+fn snippets(store: &Store, scan: &Scan, ids: Vec<String>) -> Vec<Snippet> {
     let snippet = |(file, id): (&Found, String)| {
-        let title = title(&file.path);
-        let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        Snippet {
-            folder: (titles[&title.to_lowercase()] > 1).then(|| folder.to_owned()),
-            thumbnail: (file.kind == Kind::Image).then(|| format!("{id}?{}", file.modified)),
-            tags: search::folder_tags(&file.path),
+        let mut snippet = Snippet {
+            title: title(&file.path),
             path: file.path.clone(),
             kind: file.kind,
-            title,
+            tags: search::folder_tags(&file.path),
+            folder: None,
+            modified: file.modified.to_string(),
             id,
+        };
+        if let Some(item) = store.item(&snippet.id) {
+            if let Some(title) = &item.title {
+                snippet.title.clone_from(title);
+            }
+            let manual = search::manual_tags(&item.tags, &snippet.tags);
+            snippet.tags.extend(manual);
         }
+        snippet
     };
     let mut snippets: Vec<_> = scan.files.iter().zip(ids).map(snippet).collect();
-    snippets.sort_by_cached_key(|s| (s.title.to_lowercase(), s.path.to_lowercase()));
+
+    let mut titles: HashMap<String, usize> = HashMap::new();
+    for snippet in &snippets {
+        *titles.entry(snippet.title.to_lowercase()).or_default() += 1;
+    }
+    for snippet in &mut snippets {
+        if titles[&snippet.title.to_lowercase()] > 1 {
+            let folder = snippet
+                .path
+                .rsplit_once('/')
+                .map_or("", |(folder, _)| folder);
+            snippet.folder = Some(folder.to_owned());
+        }
+    }
+    snippets.sort_by_cached_key(|s| (search::sort_key(&s.title), search::sort_key(&s.path)));
     snippets
 }
 

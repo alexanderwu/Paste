@@ -23,8 +23,8 @@ pub struct Snippet {
     pub tags: Vec<String>,
     /// Set when another snippet has the same title.
     pub folder: Option<String>,
-    /// Identifies this version of an image to the thumbnail protocol.
-    pub thumbnail: Option<String>,
+    /// Changes when the file does. A string, as it is too long for JavaScript.
+    pub modified: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +136,36 @@ pub fn folder_tags(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Cleans up tags typed by hand, leaving out those the folders already give.
+pub fn manual_tags(tags: &[String], folder_tags: &[String]) -> Vec<String> {
+    let mut clean = Vec::new();
+    for tag in tags {
+        // A quote or a leading # could not be typed as a filter.
+        let tag = normalize(tag.replace('"', "").trim().trim_start_matches('#'));
+        if !tag.is_empty() && !folder_tags.contains(&tag) && !clean.contains(&tag) {
+            clean.push(tag);
+        }
+    }
+    clean
+}
+
+/// Sorts "photo 2" before "photo 10" by padding the numbers.
+pub fn sort_key(title: &str) -> String {
+    let title = title.to_lowercase();
+    let mut key = String::with_capacity(title.len() + 20);
+    let mut rest = title.as_str();
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        key.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        key.push_str(&format!("{:0>20}", &rest[..end]));
+        rest = &rest[end..];
+    }
+    key + rest
+}
+
 fn normalize(tag: &str) -> String {
     tag.trim().to_lowercase()
 }
@@ -152,7 +182,7 @@ mod tests {
             kind: Kind::Text,
             tags: folder_tags(path),
             folder: None,
-            thumbnail: None,
+            modified: String::new(),
         }
     }
 
@@ -183,6 +213,22 @@ mod tests {
     fn folders_become_tags_once() {
         assert_eq!(folder_tags("Work/ CVs /work/a.txt"), ["work", "cvs"]);
         assert!(folder_tags("a.txt").is_empty());
+    }
+
+    #[test]
+    fn typed_tags_are_cleaned() {
+        let typed = [" #CV ", "cv", "", "a \"b\"", "Work"].map(String::from);
+        assert_eq!(manual_tags(&typed, &["work".into()]), ["cv", "a b"]);
+    }
+
+    #[test]
+    fn numbers_sort_by_value() {
+        let mut titles = ["photo 10", "Photo 2b", "photo", "photo 2a", "10", "9"];
+        titles.sort_by_key(|title| sort_key(title));
+        assert_eq!(
+            titles,
+            ["9", "10", "photo", "photo 2a", "Photo 2b", "photo 10"]
+        );
     }
 
     #[test]

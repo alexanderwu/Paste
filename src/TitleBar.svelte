@@ -6,10 +6,11 @@
     pinned: boolean;
     opacity: number;
     onpin: () => void;
+    onmenu: (x: number, y: number) => void;
     onerror: (error: unknown) => void;
   }
 
-  let { pinned, opacity = $bindable(), onpin, onerror }: Props = $props();
+  let { pinned, opacity = $bindable(), onpin, onmenu, onerror }: Props = $props();
 
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
@@ -19,6 +20,11 @@
   }
 
   onMount(updateMaximized);
+
+  function openMenu(e: MouseEvent & { currentTarget: HTMLElement }) {
+    const { left, bottom } = e.currentTarget.getBoundingClientRect();
+    onmenu(left, bottom);
+  }
 </script>
 
 <svelte:window onresize={updateMaximized} />
@@ -28,6 +34,15 @@
 {/snippet}
 
 <div class="titlebar" data-tauri-drag-region>
+  <button
+    class="menu"
+    aria-label="Menu"
+    aria-haspopup="menu"
+    title="Menu"
+    onclick={openMenu}
+  >
+    {@render icon("M4 8h.01M8 8h.01M12 8h.01")}
+  </button>
   <!-- The minimum keeps the window visible enough to find again. -->
   <input
     type="range"

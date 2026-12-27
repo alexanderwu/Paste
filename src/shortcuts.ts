@@ -8,13 +8,22 @@ export type Action =
   | "activate"
   | "copy-path"
   | "reveal"
+  | "edit"
+  | "properties"
+  | "settings"
+  | "choose-root"
+  | "open-root"
   | "up"
   | "down"
   | "page-up"
   | "page-down";
 
 export function actionFor(e: KeyboardEvent): Action | undefined {
-  if (e.isComposing || e.altKey || e.metaKey) return;
+  if (e.isComposing || e.metaKey) return;
+  if (e.altKey) {
+    const plain = !e.ctrlKey && !e.shiftKey && !e.repeat;
+    return plain && e.key === "Enter" ? "properties" : undefined;
+  }
   if (e.ctrlKey) {
     if (e.repeat) return;
     const key = e.key.toLowerCase();
@@ -25,6 +34,8 @@ export function actionFor(e: KeyboardEvent): Action | undefined {
     }
     if (key === "f") return "focus-search";
     if (key === "p") return "pin";
+    if (key === "e") return "edit";
+    if (key === ",") return "settings";
     return;
   }
 

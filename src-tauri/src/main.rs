@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod clipboard;
+mod editor;
 mod files;
 mod library;
+mod menu;
 mod scan;
 mod search;
 mod settings;
@@ -10,23 +12,13 @@ mod store;
 mod thumbnails;
 
 use files::Content;
-use library::{Library, Status};
+use library::{Library, Properties, Status};
 use search::Results;
-use settings::Settings;
+use settings::SettingsFile;
 use std::{path::Path, sync::Mutex};
 use tauri::{Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_window_state::StateFlags;
 use thumbnails::Thumbnails;
-
-/// Settings are read once at launch. A load error is kept so that copying can
-/// report it instead of silently ignoring a privacy setting.
-struct LoadedSettings(Result<Settings, String>);
-
-impl LoadedSettings {
-    fn get(&self) -> Result<&Settings, String> {
-        self.0.as_ref().map_err(Clone::clone)
-    }
-}
 
 #[tauri::command]
 fn status(library: State<Library>) -> Status {
@@ -43,7 +35,7 @@ fn search(query: &str, rerank: bool, library: State<Library>) -> Results {
 fn activate(
     id: &str,
     library: State<Library>,
-    settings: State<LoadedSettings>,
+    settings: State<SettingsFile>,
 ) -> Result<(), String> {
     // One at a time, so that repeated clicks cannot decode many large images.
     static BUSY: Mutex<()> = Mutex::new(());
@@ -51,7 +43,7 @@ fn activate(
     let (path, content) = library.read(id)?;
     match content {
         Content::Text(text) => {
-            let settings = settings.get()?;
+            let settings = settings.load()?;
             let text = match settings.trim_final_line_break {
                 true => clipboard::trim_final_line_break(&text),
                 false => &text,
@@ -59,7 +51,7 @@ fn activate(
             clipboard::copy_text(text, settings.exclude_from_clipboard_history)?;
         }
         Content::Image(image) => {
-            clipboard::copy_image(&image, settings.get()?.exclude_from_clipboard_history)?;
+            clipboard::copy_image(&image, settings.load()?.exclude_from_clipboard_history)?;
         }
         Content::Other => show_in_explorer(&path)?,
     }
@@ -71,10 +63,10 @@ fn activate(
 fn copy_path(
     id: &str,
     library: State<Library>,
-    settings: State<LoadedSettings>,
+    settings: State<SettingsFile>,
 ) -> Result<(), String> {
     let path = library.path(id)?;
-    let exclude = settings.get()?.exclude_from_clipboard_history;
+    let exclude = settings.load()?.exclude_from_clipboard_history;
     clipboard::copy_text(&path.to_string_lossy(), exclude)
 }
 
@@ -105,6 +97,56 @@ fn open_root(library: State<Library>) -> Result<(), String> {
     let root = library.root().ok_or("No folder is chosen.")?;
     tauri_plugin_opener::open_path(root, None::<&str>)
         .map_err(|e| format!("Could not open the folder: {e}"))
+}
+
+#[tauri::command(async)]
+fn preview(id: &str, library: State<Library>) -> Result<Option<String>, String> {
+    library.preview(id)
+}
+
+#[tauri::command(async)]
+fn get_properties(id: &str, library: State<Library>) -> Result<Properties, String> {
+    library.properties(id)
+}
+
+#[tauri::command(async)]
+fn set_metadata(
+    id: &str,
+    title: &str,
+    tags: Vec<String>,
+    library: State<Library>,
+) -> Result<(), String> {
+    library.set_metadata(id, title, &tags)
+}
+
+#[tauri::command(async)]
+fn open_in_editor(
+    id: &str,
+    library: State<Library>,
+    settings: State<SettingsFile>,
+) -> Result<(), String> {
+    match library.read(id)? {
+        (path, Content::Text(_)) => editor::open(&path, settings.load()?.editor.as_deref()),
+        _ => Err("Only text files can be edited.".into()),
+    }
+}
+
+/// Still works when the settings are what needs fixing.
+#[tauri::command(async)]
+fn open_settings(settings: State<SettingsFile>) -> Result<(), String> {
+    let file = settings.create()?;
+    let chosen = settings.load().ok().and_then(|settings| settings.editor);
+    editor::open(file, chosen.as_deref()).or_else(|_| editor::open(file, None))
+}
+
+#[tauri::command(async)]
+fn show_snippet_menu(window: WebviewWindow, text: bool, x: f64, y: f64) -> Result<(), String> {
+    menu::show_for_snippet(&window, text, x, y).map_err(|e| format!("Could not open the menu: {e}"))
+}
+
+#[tauri::command(async)]
+fn show_app_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    menu::show_for_app(&window, x, y).map_err(|e| format!("Could not open the menu: {e}"))
 }
 
 #[tauri::command]
@@ -150,9 +192,10 @@ fn main() {
                 responder.respond(thumbnails.respond(&app.state::<Library>(), key));
             });
         })
+        .on_menu_event(menu::chosen)
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
-            app.manage(LoadedSettings(settings::load(&dir.join("settings.json"))));
+            app.manage(SettingsFile(dir.join("settings.json")));
             library::start(app.handle(), dir);
             Ok(())
         })
@@ -162,6 +205,13 @@ fn main() {
             activate,
             copy_path,
             reveal,
+            preview,
+            get_properties,
+            set_metadata,
+            open_in_editor,
+            open_settings,
+            show_snippet_menu,
+            show_app_menu,
             choose_root,
             open_root,
             retry,
