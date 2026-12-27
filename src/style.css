@@ -1,16 +1,18 @@
 :root {
   color-scheme: light dark;
   --bg: light-dark(#ffffff, #1c1c1f);
+  --titlebar: light-dark(#ececf0, #27272a);
   --text: light-dark(#1b1b1f, #ececf1);
   --muted: light-dark(#5c5c66, #a5a5b0);
   --border: light-dark(#d5d5dc, #3b3b42);
+  --track: light-dark(#d0d0d7, #18181a);
+  --thumb: light-dark(#8a8a94, #55555c);
   --hover: light-dark(#f1f1f5, #29292e);
   --accent: light-dark(#1d4ed8, #93b4ff);
   --selected: light-dark(#e3ebff, #2a3658);
   --error: light-dark(#b42318, #ff9d94);
   font: 14px/1.4 "Segoe UI Variable", "Segoe UI", sans-serif;
   color: var(--text);
-  background: var(--bg);
 }
 
 * {
@@ -25,6 +27,73 @@ main {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  /* Painted here, not on the root, so opacity fades it with the content. */
+  background: var(--bg);
+}
+
+.titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  height: 32px;
+  background: var(--titlebar);
+  user-select: none;
+}
+
+.titlebar button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.titlebar svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
+
+.titlebar .pin[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.titlebar .pin[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.titlebar .close:hover {
+  color: #ffffff;
+  background: #c42b1c;
+}
+
+input[type="range"] {
+  appearance: none;
+  width: 88px;
+  height: 20px;
+  margin: 0 6px;
+  background: transparent;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--track);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--thumb);
 }
 
 header {
@@ -33,7 +102,7 @@ header {
   padding: 12px;
 }
 
-input,
+input[type="search"],
 button {
   font: inherit;
   color: inherit;
@@ -48,18 +117,13 @@ button {
   outline-offset: -1px;
 }
 
-input {
+input[type="search"] {
   flex: 1;
   min-width: 0;
 }
 
 button:hover {
   background: var(--hover);
-}
-
-.pin[aria-pressed="true"] {
-  background: var(--selected);
-  border-color: var(--accent);
 }
 
 ul {

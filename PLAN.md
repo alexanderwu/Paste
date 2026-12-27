@@ -47,7 +47,7 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 **Ranking.** Usage score is `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, or zero if unused. Without title terms, sort by usage. With them, sort by fuzzy score, then usage. Break ties by title, then path. Keep the order fixed until the query changes, keep selection by ID across refreshes and discard late search responses.
 
-**Window.** Show search, pin toggle and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore the pin state on launch. Keep dialogs above the main window.
+**Window.** A custom title bar holds a right-aligned opacity slider (20–100%), pin toggle, minimize, maximize and close. Show search and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore the pin state on launch. Keep dialogs above the main window.
 
 **Context menu.** Copy contents, Copy path (backslashes, no `\\?\` prefix), Open location, Edit externally (text only) and Properties. Properties edits title and manual tags, and shows folder tags, paths, kind, size, modified time, uses and last use.
 

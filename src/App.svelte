@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { activate, search, setPinned, type Snippet, type Status } from "./api";
+  import TitleBar from "./TitleBar.svelte";
   import { actionFor, keepSelection, moveSelection } from "./shortcuts";
 
   let query = $state("");
   let items = $state.raw<Snippet[]>();
   let wantedId = $state<string>();
   let pinned = $state(false);
+  let opacity = $state(100);
   let status = $state.raw<Status>({ text: "" });
   let input: HTMLInputElement;
 
@@ -19,7 +21,7 @@
         if (!stale) items = results;
       },
       (e) => {
-        if (!stale) status = { text: String(e), error: true };
+        if (!stale) showError(e);
       },
     );
     return () => (stale = true);
@@ -33,8 +35,12 @@
       await activate(item.id);
       status = { text: `Copied “${item.title}”` };
     } catch (e) {
-      status = { text: String(e), error: true };
+      showError(e);
     }
+  }
+
+  function showError(e: unknown) {
+    status = { text: String(e), error: true };
   }
 
   async function togglePin() {
@@ -42,7 +48,7 @@
       await setPinned(!pinned);
       pinned = !pinned;
     } catch (e) {
-      status = { text: String(e), error: true };
+      showError(e);
     }
   }
 
@@ -74,7 +80,9 @@
 
 <svelte:window {onkeydown} />
 
-<main>
+<main style:opacity={opacity / 100}>
+  <TitleBar {pinned} bind:opacity onpin={togglePin} onerror={showError} />
+
   <header>
     <input
       type="search"
@@ -83,9 +91,6 @@
       bind:this={input}
       bind:value={query}
     />
-    <button class="pin" aria-pressed={pinned} onclick={togglePin}>
-      {pinned ? "Pinned" : "Pin"}
-    </button>
   </header>
 
   <ul aria-label="Snippets">

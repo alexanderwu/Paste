@@ -18,6 +18,8 @@
         "height": 480,
         "minWidth": 320,
         "minHeight": 320,
+        "decorations": false,
+        "transparent": true,
         "browserAcceleratorKeys": false
       }
     ],
