@@ -1,32 +1,31 @@
-use crate::snippets::Content;
 use clipboard_win::{
     Clipboard, SysResult, formats::CF_DIBV5, options::NoClear, raw, register_format,
 };
 use image::{ImageFormat, RgbaImage};
 use std::{io::Cursor, thread, time::Duration};
 
-pub fn copy(content: Content, exclude_from_history: bool) -> Result<(), String> {
-    // Prepare images first so that a failure leaves the clipboard untouched.
-    let image = match content {
-        Content::Png(png) => Some(encode(&decode(png)?)?),
-        Content::Text(_) => None,
-    };
+pub fn copy_text(text: &str, exclude_from_history: bool) -> Result<(), String> {
+    let _open = open_empty(exclude_from_history)?;
+    raw::set_string_with(text, NoClear).map_err(describe)
+}
 
-    let _open = open()?;
+pub fn copy_image(image: &RgbaImage, exclude_from_history: bool) -> Result<(), String> {
+    // Encode first so that a failure leaves the clipboard untouched.
+    let (png, dib) = encode(image)?;
+    let _open = open_empty(exclude_from_history)?;
+    // PNG goes first because some apps take the first format they find.
+    set("PNG", &png)?;
+    raw::set_without_clear(CF_DIBV5, &dib).map_err(describe)
+}
+
+fn open_empty(exclude_from_history: bool) -> Result<Clipboard, String> {
+    let open = open()?;
     raw::empty().map_err(describe)?;
     if exclude_from_history {
         // Set before the content, so that a failure here copies nothing.
         set("CanIncludeInClipboardHistory", &0u32.to_ne_bytes())?;
     }
-    match (content, image) {
-        (Content::Text(text), _) => raw::set_string_with(text, NoClear).map_err(describe),
-        (_, Some((png, dib))) => {
-            // PNG goes first because some apps take the first format they find.
-            set("PNG", &png)?;
-            raw::set_without_clear(CF_DIBV5, &dib).map_err(describe)
-        }
-        (Content::Png(_), None) => unreachable!("images are encoded above"),
-    }
+    Ok(open)
 }
 
 /// Retries briefly, because other apps often hold the clipboard for a moment.
@@ -44,12 +43,6 @@ fn set(format: &str, data: &[u8]) -> Result<(), String> {
     let id = register_format(format).ok_or("Could not register a clipboard format.")?;
     let result: SysResult<()> = raw::set_without_clear(id.get(), data);
     result.map_err(describe)
-}
-
-fn decode(png: &[u8]) -> Result<RgbaImage, String> {
-    image::load_from_memory_with_format(png, ImageFormat::Png)
-        .map(|image| image.into_rgba8())
-        .map_err(|e| format!("Could not decode the image: {e}"))
 }
 
 fn encode(image: &RgbaImage) -> Result<(Vec<u8>, Vec<u8>), String> {
@@ -104,15 +97,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sample_png_keeps_transparency() {
-        let Some(Content::Png(png)) = crate::snippets::content("transparent-logo") else {
-            panic!("sample is not a PNG");
-        };
-        let (png, _) = encode(&decode(png).unwrap()).unwrap();
-        let image = decode(&png).unwrap();
-        for wanted in [0, 128, 255] {
-            assert!(image.pixels().any(|p| p[3] == wanted), "alpha {wanted}");
-        }
+    fn png_keeps_transparency() {
+        let image = RgbaImage::from_raw(3, 1, (0..12).map(|i| i * 20).collect()).unwrap();
+        let (png, _) = encode(&image).unwrap();
+        let decoded = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(decoded, image);
     }
 
     #[test]

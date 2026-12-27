@@ -126,6 +126,17 @@ button:hover {
   background: var(--hover);
 }
 
+section {
+  flex: 1;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+section p,
+.empty p {
+  margin: 0 0 12px;
+}
+
 ul {
   flex: 1;
   overflow: auto;
@@ -141,6 +152,18 @@ ul {
   border-color: transparent;
   padding: 8px 10px;
   text-align: left;
+}
+
+li {
+  /* Skips layout for rows that are out of view in a long list. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 37px;
+}
+
+.row span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .row[aria-current="true"] {

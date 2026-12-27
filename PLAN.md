@@ -10,7 +10,7 @@ A local desktop snippet library for personal use on one Windows 11 x64 PC. Choos
 
 - **App:** Tauri v2 and Rust, with Svelte 5, TypeScript and Vite. Use plain Svelte, not SvelteKit, for the single window.
 - **Bun** is the package manager and script runner. It is build-time only and does not ship in the app. Pin it with `packageManager` and commit `bun.lock`. Add `@tauri-apps/cli` as a dev dependency.
-- **Rust crates:** notify, notify-debouncer-full, BLAKE3, image, nucleo-matcher, serde_json, clipboard-win. Use Tauri plugins for single instance, folder selection and reveal. Use clipboard-win rather than arboard, which ignores the clipboard history exclusion for images (checked in 3.7.0).
+- **Rust crates:** notify, file-id, image, nucleo-matcher, serde_json, clipboard-win, and rfd for the folder picker. Use Tauri plugins for single instance, window state and reveal. Use clipboard-win rather than arboard, which ignores the clipboard history exclusion for images (checked in 3.7.0).
 - **Checks:** `bun run check` runs svelte-check, clippy and Rust tests. There is no CI because the repository has no remote.
 
 Checked on this PC on 2026-12-26: Rust 1.92.0 (MSVC), Visual Studio 18 C++ tools, WebView2 159 and Bun 1.3.14. A sample Tauri and Svelte app built with Bun. Develop natively, not in WSL.
@@ -29,10 +29,11 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 | Kind | Identification | Click or Enter |
 |---|---|---|
-| Image | PNG, JPG, JPEG, GIF or WebP extension (any case), at most 20 MiB, decodes within 64 MiB of RGBA | Copy first frame as RGBA |
+| Image | PNG, JPG, JPEG, GIF or WebP extension (any case), at most 20 MiB, header gives a size within 64 MiB of RGBA | Copy first frame as RGBA |
 | Text | Any remaining non-image file up to 1 MiB, valid UTF-8, no NUL bytes, any or no extension | Copy as plain text without a leading BOM |
 | Other | Everything else, including invalid or oversized images | Reveal in File Explorer |
 
+- Scans read only image headers. Damage further in shows an error when copying. Apply the orientation tag.
 - Set decoder limits before allocating. Limit concurrent decoding and bound thumbnails and previews.
 - Preserve whitespace. If `trimFinalLineBreak` is on, remove exactly one final line break, counting CRLF as one.
 - On activation, resolve the ID, recheck that the file is inside the root and its kind is unchanged, then read current bytes. If anything changed, show an error and refresh the row. Never substitute another action.
@@ -91,25 +92,23 @@ Both files live in `%APPDATA%\<identifier>`. They are separate so that the app n
 | Level | Fields |
 |---|---|
 | Top | version, root, items keyed by UUID |
-| Item | relative path, optional title, manual tags, optional BLAKE3 hash, size, uses, lastUsed, missingSince |
+| Item | relative path, optional title, manual tags, Windows file ID, uses, lastUsed, missingSince. M2 and M3 add the usage, title and tag fields when they need them |
 
 - Store UTC times and slash-separated relative paths. Compare paths case-insensitively but keep their spelling. Derive folder tags, kind and previews from disk.
-- Hash copyable files in the background and discard hashes when files change.
 - Serialize saves. Debounce usage writes by about 500 ms and flush on exit. Write a temporary file beside the store and replace atomically, retrying briefly on sharing violations.
-- Keep a last-known-good backup and validate the version on load. Preserve a corrupt store and offer the backup. If neither loads, require an explicit reset before writing.
+- Write a backup after each save and validate the version on load. If the store is damaged or missing, keep the damaged file, use the backup and say so. If neither loads, require an explicit reset before writing.
 - Changing the root comes after M1. When it does, ask whether the library moved or is new. Keep IDs for a move and archive the old store for a new library. Stop the old watcher and discard its late events.
 
 ## 6. Reconcile with disk
 
-Start watching before the initial scan, then replay queued changes. Compare debounced batches with the actual filesystem state. Rescan on startup, watcher overflow, errors and reconnection. Keep search usable throughout. Windows may report a move between folders as a remove and an add, and may drop events on overflow; verify how notify reports that.
+Start watching before the initial scan. Any change, after a 300 ms pause, triggers a full rescan that compares the disk with the store. The same path covers startup, watcher overflow, errors, Retry and reconnection. Unchanged files are not read again. Every 5 seconds, check only whether the root was removed, replaced or came back. On 5,000 local files the first scan took 0.27 s and a rescan 7 ms (release build, 2026-12-26).
 
 1. If the root is unavailable, pause missing-file updates and pruning. Never infer deletion from unreadable folders.
 2. Paths still present keep their ID and metadata, even if an editor replaced the file. Refresh contents and derived fields.
-3. Apply a paired rename only if the old path is gone and the new one is eligible and unclaimed. Extend folder moves to their contents and recalculate folder tags.
-4. Compare all missing records with new paths. Transfer metadata only when a nonempty content hash matches exactly one of each. Leave ambiguous matches separate.
-5. Give other new files fresh IDs. Hide missing items, record `missingSince` once and prune after 30 days, excluding root outages.
+3. Compare missing records with new paths. Transfer the ID only when a Windows file ID matches exactly one of each. This covers renames and moves on one drive, including edited files and moves made while the app is closed.
+4. Give other new files fresh IDs. Hide missing items, record `missingSince` once and prune after 30 days, excluding root outages.
 
-A file both moved and edited while the app is closed may appear as new. A different file placed at the same path inherits the old metadata. Both are accepted.
+A file deleted and recreated under another path, or moved to another drive and back under a new name, appears as new. A different file placed at the same path inherits the old metadata. Both are accepted.
 
 ## 7. Milestones
 

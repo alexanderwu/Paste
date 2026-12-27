@@ -17,8 +17,8 @@ export function actionFor(e: KeyboardEvent): Action | undefined {
     case "ArrowDown":
       return "down";
     case "Enter":
-      // Let title bar buttons handle their own Enter. Rows follow the selection.
-      return (e.target as Element).closest?.(".titlebar button") ? undefined : "activate";
+      // Let other buttons handle their own Enter. Rows follow the selection.
+      return (e.target as Element).closest?.("button:not(.row)") ? undefined : "activate";
   }
 }
 
