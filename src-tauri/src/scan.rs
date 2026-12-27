@@ -16,6 +16,7 @@ pub struct Found {
     pub kind: Kind,
     /// Windows keeps this when a file is renamed or moved on the same drive.
     pub file_id: Option<String>,
+    pub modified: u64,
 }
 
 #[derive(Debug, Default)]
@@ -80,7 +81,7 @@ pub fn scan(root: &Path, skip: &Path, cache: &mut Cache) -> io::Result<Scan> {
                     let stamp = Stamp::new(&meta);
                     let found = match old.remove(&path) {
                         Some((old_stamp, found)) if old_stamp == stamp => found,
-                        _ => match read(&entry.path(), &path) {
+                        _ => match read(&entry.path(), &path, &meta) {
                             Ok(found) => found,
                             Err(e) if e.kind() == ErrorKind::NotFound => continue,
                             Err(e) => {
@@ -90,6 +91,7 @@ pub fn scan(root: &Path, skip: &Path, cache: &mut Cache) -> io::Result<Scan> {
                                     path,
                                     kind: Kind::Other,
                                     file_id: None,
+                                    modified: meta.last_write_time(),
                                 });
                                 continue;
                             }
@@ -126,11 +128,12 @@ impl Scan {
     }
 }
 
-fn read(absolute: &Path, path: &str) -> io::Result<Found> {
+fn read(absolute: &Path, path: &str, meta: &Metadata) -> io::Result<Found> {
     Ok(Found {
         path: path.to_owned(),
         kind: files::kind(absolute)?,
         file_id: Some(format!("{:?}", file_id::get_file_id(absolute)?)),
+        modified: meta.last_write_time(),
     })
 }
 

@@ -2,13 +2,15 @@
 
 use crate::{
     files::{self, Content, Kind},
-    scan::{self, Cache, Scan},
+    scan::{self, Cache, Found, Scan},
+    search::{self, Results, Snippet},
     store::{self, LoadError, Store},
 };
 use file_id::{FileId, get_file_id};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -26,14 +28,6 @@ const PAUSE: Duration = Duration::from_millis(300);
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 /// How often to check whether the root was removed, replaced or came back.
 const HEARTBEAT: Duration = Duration::from_secs(5);
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Snippet {
-    id: String,
-    title: String,
-    path: String,
-    kind: Kind,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Status {
@@ -56,12 +50,15 @@ pub struct Library {
     dir: PathBuf,
     inner: Mutex<Inner>,
     wake: Sender<()>,
+    saved: Mutex<String>,
 }
 
 struct Inner {
     store: Result<Store, LoadError>,
     restored: bool,
     snippets: Vec<Snippet>,
+    /// Usage scores from the last time the list was ranked.
+    usage: HashMap<String, f64>,
     status: Status,
 }
 
@@ -78,12 +75,14 @@ pub fn start(app: &AppHandle, dir: PathBuf) {
             store,
             restored,
             snippets: Vec::new(),
+            usage: HashMap::new(),
             status: Status {
                 state: State::Scanning,
                 message: String::new(),
             },
         }),
         wake,
+        saved: Mutex::default(),
     });
     let app = app.clone();
     thread::spawn(move || Worker::new(app).run(&woken));
@@ -98,12 +97,36 @@ impl Library {
         self.lock().status.clone()
     }
 
-    /// Case-insensitive substring match. Fuzzy matching arrives in M2.
-    pub fn search(&self, query: &str) -> Vec<Snippet> {
-        let query = query.trim().to_lowercase();
-        let inner = self.lock();
-        let matches = |s: &&Snippet| s.title.to_lowercase().contains(&query);
-        inner.snippets.iter().filter(matches).cloned().collect()
+    /// The order only follows new usage when asked to `rerank`, so that rows do
+    /// not move while someone is using the list.
+    pub fn search(&self, query: &str, rerank: bool) -> Results {
+        let mut inner = self.lock();
+        if rerank && let Ok(store) = &inner.store {
+            inner.usage = store.usage(store::now());
+        }
+        search::search(&inner.snippets, &inner.usage, query)
+    }
+
+    pub fn record_use(&self, id: &str) {
+        if let Ok(store) = &mut self.lock().store {
+            store.record_use(id, store::now());
+        }
+        self.rescan(); // Saves it after a pause.
+    }
+
+    /// Writes the store if it differs from the last save.
+    pub fn save(&self) -> io::Result<()> {
+        // Held while writing, so that an older state cannot land last.
+        let mut saved = self.saved.lock().expect("the save lock is not poisoned");
+        let json = match &self.lock().store {
+            Ok(store) => store.to_json(),
+            Err(_) => return Ok(()),
+        };
+        if json != *saved {
+            store::save(&self.dir, &json)?;
+            *saved = json;
+        }
+        Ok(())
     }
 
     pub fn root(&self) -> Option<PathBuf> {
@@ -137,33 +160,46 @@ impl Library {
         Ok(())
     }
 
-    /// Reads the current content, and refuses if the file is not what is listed.
-    pub fn read(&self, id: &str) -> Result<(PathBuf, Content), String> {
+    fn find(&self, id: &str) -> Result<(Snippet, PathBuf, PathBuf), String> {
         let snippet = self.lock().snippets.iter().find(|s| s.id == id).cloned();
         let (Some(snippet), Some(root)) = (snippet, self.root()) else {
             return Err("This snippet no longer exists.".into());
         };
         let path = scan::absolute(&root, &snippet.path);
-        let result = read_inside(&root, &path);
-        match result {
+        Ok((snippet, root, path))
+    }
+
+    /// The path of a file that still exists inside the root.
+    pub fn path(&self, id: &str) -> Result<PathBuf, String> {
+        let (snippet, root, path) = self.find(id)?;
+        check_inside(&root, &path).map_err(|e| self.unreadable(&snippet, &e))?;
+        Ok(path)
+    }
+
+    /// Reads the current content, and refuses if the file is not what is listed.
+    pub fn read(&self, id: &str) -> Result<(PathBuf, Content), String> {
+        let (snippet, root, path) = self.find(id)?;
+        match check_inside(&root, &path).and_then(|()| files::read(&path)) {
             Ok(content) if content.kind() == snippet.kind => Ok((path, content)),
             Ok(_) => {
                 self.rescan();
                 Err("This file has changed. The list will refresh.".into())
             }
-            Err(e) => {
-                self.rescan();
-                Err(format!("Could not read “{}”: {e}", snippet.title))
-            }
+            Err(e) => Err(self.unreadable(&snippet, &e)),
         }
+    }
+
+    fn unreadable(&self, snippet: &Snippet, error: &io::Error) -> String {
+        self.rescan();
+        format!("Could not read “{}”: {error}", snippet.title)
     }
 }
 
-fn read_inside(root: &Path, path: &Path) -> io::Result<Content> {
-    if !fs::canonicalize(path)?.starts_with(fs::canonicalize(root)?) {
-        return Err(io::Error::other("it is outside the snippet folder"));
+fn check_inside(root: &Path, path: &Path) -> io::Result<()> {
+    match fs::canonicalize(path)?.starts_with(fs::canonicalize(root)?) {
+        true => Ok(()),
+        false => Err(io::Error::other("it is outside the snippet folder")),
     }
-    files::read(path)
 }
 
 struct Worker {
@@ -172,7 +208,6 @@ struct Worker {
     /// The watched folder. A new folder at the same path has another ID.
     watched: Option<(PathBuf, FileId, RecommendedWatcher)>,
     watch_failed: Arc<AtomicBool>,
-    saved: String,
 }
 
 /// What the worker saw, to tell when it should look again without a change.
@@ -190,7 +225,6 @@ impl Worker {
             cache: Cache::default(),
             watched: None,
             watch_failed: Arc::default(),
-            saved: String::new(),
         }
     }
 
@@ -265,17 +299,11 @@ impl Worker {
             let ids = store.reconcile(&scan, store::now());
             (snippets(&scan, ids), scan)
         });
-        let json = store.to_json();
         drop(inner);
 
-        if json != self.saved {
-            match store::save(&library.dir, &json) {
-                Ok(()) => self.saved = json,
-                Err(e) => {
-                    seen.try_again = true;
-                    warnings.push(format!("Could not save the library: {e}"));
-                }
-            }
+        if let Err(e) = library.save() {
+            seen.try_again = true;
+            warnings.push(format!("Could not save the library: {e}"));
         }
         match result {
             Ok((snippets, scan)) => {
@@ -345,17 +373,24 @@ impl Worker {
 }
 
 fn snippets(scan: &Scan, ids: Vec<String>) -> Vec<Snippet> {
-    let mut snippets: Vec<_> = scan
-        .files
-        .iter()
-        .zip(ids)
-        .map(|(file, id)| Snippet {
-            id,
-            title: title(&file.path),
+    let mut titles: HashMap<String, usize> = HashMap::new();
+    for file in &scan.files {
+        *titles.entry(title(&file.path).to_lowercase()).or_default() += 1;
+    }
+    let snippet = |(file, id): (&Found, String)| {
+        let title = title(&file.path);
+        let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Snippet {
+            folder: (titles[&title.to_lowercase()] > 1).then(|| folder.to_owned()),
+            thumbnail: (file.kind == Kind::Image).then(|| format!("{id}?{}", file.modified)),
+            tags: search::folder_tags(&file.path),
             path: file.path.clone(),
             kind: file.kind,
-        })
-        .collect();
+            title,
+            id,
+        }
+    };
+    let mut snippets: Vec<_> = scan.files.iter().zip(ids).map(snippet).collect();
     snippets.sort_by_cached_key(|s| (s.title.to_lowercase(), s.path.to_lowercase()));
     snippets
 }

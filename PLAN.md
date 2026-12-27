@@ -44,11 +44,11 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 **Titles and tags.** The title is a nonblank override or the filename without its final extension. Tags combine each parent folder below the root with manual tags, trimmed, lowercased and deduplicated. Folder tags cannot be removed.
 
-**Search.** Tag filters are exact and combined with AND. Remaining terms fuzzy-match the title, ignoring case. For example, `#"work history" #personal cvr ltr` needs both tags and matches “Cover letter”. Clicking a tag chip toggles its filter. No spelling correction.
+**Search.** Tag filters are exact and combined with AND. Remaining terms fuzzy-match the title, ignoring case. For example, `#"work history" #personal cvr ltr` needs both tags and matches “Cover letter”. Clicking a tag chip adds or removes its `#tag` in the search box. One row of chips shows active filters, then the most common tags in the results. Show the best 200 matches and the total. No spelling correction.
 
-**Ranking.** Usage score is `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, or zero if unused. Without title terms, sort by usage. With them, sort by fuzzy score, then usage. Break ties by title, then path. Keep the order fixed until the query changes, keep selection by ID across refreshes and discard late search responses.
+**Ranking.** Usage score is `ln(1 + uses) × 0.5^(days_since_last_use / 30)`, or zero if unused. Without title terms, sort by usage. With them, sort by fuzzy score, then usage. Break ties by title, then path. Keep the order fixed until the query changes or the window loses focus, so rows never move under the pointer. Select the best match when the query changes, keep selection by ID across refreshes and discard late search responses.
 
-**Window.** A custom title bar holds a right-aligned opacity slider (20–100%), pin toggle, minimize, maximize and close. Show search and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore pin, opacity and window size and position on launch. Keep dialogs above the main window.
+**Window.** Thumbnails come from the `thumb` protocol, are made for rows near the visible area and are kept only in memory. A custom title bar holds a right-aligned opacity slider (20–100%), pin toggle, minimize, maximize and close. Show search and tag chips above the list. Rows show title, type, tags and image thumbnail, plus the folder for duplicate titles and a label for reveal-only files. Preview the first lines of text on hover or by keyboard. Restore pin, opacity and window size and position on launch. Keep dialogs above the main window.
 
 **Context menu.** Copy contents, Copy path (backslashes, no `\\?\` prefix), Open location, Edit externally (text only) and Properties. Properties edits title and manual tags, and shows folder tags, paths, kind, size, modified time, uses and last use.
 
@@ -72,7 +72,7 @@ Report unreadable locations without treating their contents as deleted. Apply th
 ## 4. Architecture and safety
 
 - Rust owns scanning, search, files, clipboard, storage and process launch. The webview gets no filesystem or shell permission, a restrictive CSP, local assets only and no network access. Render snippets as plain text and never log their contents.
-- Commands: `search(query)`, `activate(id)`, `get_properties(id)`, `set_metadata(id, title, tags)`, `copy_path(id)`, `reveal(id)`, `open_in_editor(id)`, `set_pinned(bool)`, `choose_root()`, `open_settings()`. Events: `library-changed`, `library-status`. Never accept paths or command strings from the frontend.
+- Commands: `search(query, rerank)`, `activate(id)`, `get_properties(id)`, `set_metadata(id, title, tags)`, `copy_path(id)`, `reveal(id)`, `open_in_editor(id)`, `set_pinned(bool)`, `choose_root()`, `open_settings()`. Events: `library-changed`, `library-status`. Never accept paths or command strings from the frontend.
 - **Editor:** launch the `editor` setting if present. Otherwise use the `.exe` that Windows associates with `.txt`, found with `AssocQueryStringW` (currently Sublime Text), and fall back to `%SystemRoot%\System32\notepad.exe`. Accept only `.exe` editors. Pass the file path as a separate argument. Never use a shell or open the file by its own association, since that would run a `.bat` or `.js` snippet. Rely on the watcher, not editor exit, to detect edits.
 
 ## 5. Storage
@@ -117,7 +117,7 @@ A file deleted and recreated under another path, or moved to another drive and b
 | M0 — Platform proof | Scaffold builds in debug and release. Fixed pin, text and PNG buttons pass the desktop check. App identifier chosen. |
 | M1 — Library | Picker, storage, scan, watcher and status work. File and recovery tests pass. |
 | M2 — Find and copy | Search, chips, list, keyboard, actions and usage work. Order stays stable after a copy. Search feels instant with 5,000 files and background work does not block it. |
-| M3 — Manage | Properties, context menu, editor, root change and settings file work, including dialog focus and error states. |
+| M3 — Manage | Text previews, properties, context menu, editor, root change and settings file work, including dialog focus and error states. |
 | M4 — Install | Per-user NSIS installer installs, upgrades without losing data and uninstalls. Desktop check repeated on the installed app, plus 150% scaling and keyboard-only use. |
 
 **Desktop check.** Pin and unpin over a normal and a maximized browser: the window stays on top only when pinned. Paste multiline text and a transparent PNG into Chrome, Firefox, Edge and Word. Confirm clipboard contents survive app exit, and that Win+V respects `excludeFromClipboardHistory`. Fix any M0 failure before M1. Pinning over exclusive fullscreen or elevated windows is not supported.

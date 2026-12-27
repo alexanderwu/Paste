@@ -5,6 +5,7 @@ use std::{fs, io::ErrorKind, path::Path};
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub exclude_from_clipboard_history: bool,
+    pub trim_final_line_break: bool,
 }
 
 /// A missing file means defaults. Creating the file is part of M3.

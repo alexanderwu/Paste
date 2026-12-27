@@ -25,7 +25,7 @@ pub struct Store {
     items: BTreeMap<String, Item>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
     path: String,
@@ -34,6 +34,11 @@ struct Item {
     /// Seconds since 1970, UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     missing_since: Option<u64>,
+    #[serde(default)]
+    uses: u32,
+    /// Seconds since 1970, UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_used: Option<u64>,
 }
 
 impl Default for Store {
@@ -145,6 +150,24 @@ impl Store {
         serde_json::to_string_pretty(self).expect("the store is plain data")
     }
 
+    pub fn record_use(&mut self, id: &str, now: u64) {
+        if let Some(item) = self.items.get_mut(id) {
+            item.uses = item.uses.saturating_add(1);
+            item.last_used = Some(now);
+        }
+    }
+
+    /// Scores each used item. Frequent use raises it, and it halves every 30
+    /// days without use.
+    pub fn usage(&self, now: u64) -> HashMap<String, f64> {
+        let used = self.items.iter().filter_map(|(id, item)| {
+            let days = now.saturating_sub(item.last_used?) as f64 / 86_400.0;
+            let score = f64::from(item.uses).ln_1p() * 0.5_f64.powf(days / 30.0);
+            Some((id.clone(), score))
+        });
+        used.collect()
+    }
+
     /// Updates the items to match the disk and returns the ID of each file.
     pub fn reconcile(&mut self, scan: &Scan, now: u64) -> Vec<String> {
         let mut ids: Vec<Option<String>> = vec![None; scan.files.len()];
@@ -187,11 +210,7 @@ impl Store {
             .map(|id| id.unwrap_or_else(|| Uuid::new_v4().to_string()))
             .collect();
         for (id, file) in ids.iter().zip(&scan.files) {
-            let item = self.items.entry(id.clone()).or_insert_with(|| Item {
-                path: String::new(),
-                file_id: None,
-                missing_since: None,
-            });
+            let item = self.items.entry(id.clone()).or_default();
             item.path.clone_from(&file.path);
             // A locked file has no ID this time. Keep the one from before.
             if file.file_id.is_some() {
@@ -230,6 +249,7 @@ mod tests {
             path: path.to_string(),
             kind: Kind::Text,
             file_id: Some(file_id.to_string()),
+            modified: 0,
         });
         Scan {
             files: files.collect(),
@@ -254,6 +274,21 @@ mod tests {
         let after = store.reconcile(&disk(&[("x/b", "2"), ("x/a", "1")]), 0);
         assert_eq!(after, [before[1].clone(), before[0].clone()]);
         assert_eq!(store.items.len(), 2);
+    }
+
+    #[test]
+    fn usage_fades_and_survives_a_move() {
+        const DAY: u64 = 86_400;
+        let mut store = Store::default();
+        let ids = store.reconcile(&disk(&[("a", "1"), ("b", "2"), ("c", "3")]), 0);
+        store.record_use(&ids[0], 0);
+        store.record_use(&ids[0], 0);
+        store.record_use(&ids[1], 30 * DAY);
+        store.reconcile(&disk(&[("x", "1"), ("b", "2"), ("c", "3")]), 0);
+        let usage = store.usage(30 * DAY);
+        assert!((usage[&ids[0]] - 3_f64.ln() / 2.0).abs() < 1e-9);
+        assert!((usage[&ids[1]] - 2_f64.ln()).abs() < 1e-9);
+        assert!(!usage.contains_key(&ids[2]));
     }
 
     #[test]

@@ -9,6 +9,12 @@ pub fn copy_text(text: &str, exclude_from_history: bool) -> Result<(), String> {
     raw::set_string_with(text, NoClear).map_err(describe)
 }
 
+/// Removes one line break from the end. A CRLF counts as one.
+pub fn trim_final_line_break(text: &str) -> &str {
+    let trimmed = text.strip_suffix('\n').unwrap_or(text);
+    trimmed.strip_suffix('\r').unwrap_or(trimmed)
+}
+
 pub fn copy_image(image: &RgbaImage, exclude_from_history: bool) -> Result<(), String> {
     // Encode first so that a failure leaves the clipboard untouched.
     let (png, dib) = encode(image)?;
@@ -95,6 +101,13 @@ fn describe(error: clipboard_win::ErrorCode) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trims_exactly_one_line_break() {
+        for (text, wanted) in [("a\r\n\r\n", "a\r\n"), ("a\n\n", "a\n"), ("a ", "a ")] {
+            assert_eq!(trim_final_line_break(text), wanted);
+        }
+    }
 
     #[test]
     fn png_keeps_transparency() {

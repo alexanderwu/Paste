@@ -1,24 +1,28 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import {
     activate,
     chooseRoot,
+    copyPath,
     libraryStatus,
     openRoot,
     resetLibrary,
     retry,
+    reveal,
     search,
     setPinned,
     type LibraryStatus,
+    type Results,
     type Snippet,
     type Status,
   } from "./api";
   import TitleBar from "./TitleBar.svelte";
   import { actionFor, keepSelection, moveSelection } from "./shortcuts";
+  import { toggleTag } from "./tags";
 
   let query = $state("");
-  let items = $state.raw<Snippet[]>();
+  let results = $state.raw<Results>();
   let library = $state.raw<LibraryStatus>();
   let revision = $state(0);
   let wantedId = $state<string>();
@@ -26,15 +30,23 @@
   let opacity = $state(Number(localStorage.getItem("opacity")) || 100);
   let status = $state.raw<Status>({ text: "" });
   let input: HTMLInputElement;
+  let list = $state<HTMLUListElement>();
 
+  let rankedQuery: string | undefined;
+  let searching = Promise.resolve();
+
+  const items = $derived(results?.snippets);
   const selectedId = $derived(keepSelection(items ?? [], wantedId));
 
   $effect(() => {
     void revision; // Search again when the library changes.
     let stale = false;
-    search(query).then(
-      (results) => {
-        if (!stale) items = results;
+    const rerank = query !== rankedQuery;
+    if (rerank) wantedId = undefined; // Select the best match.
+    rankedQuery = query;
+    searching = search(query, rerank).then(
+      (found) => {
+        if (!stale) results = found;
       },
       (e) => {
         if (!stale) showError(e);
@@ -42,6 +54,18 @@
     );
     return () => (stale = true);
   });
+
+  /**
+   * Moves recently used snippets up when the user leaves, so that rows never
+   * move under the pointer.
+   */
+  function onblur() {
+    const kept = wantedId;
+    search(query, true).then(() => {
+      wantedId = kept;
+      revision++;
+    }, showError);
+  }
 
   $effect(() => localStorage.setItem("opacity", String(opacity)));
 
@@ -59,10 +83,11 @@
     revision++;
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, done = "") {
     try {
       status = { text: "" };
       await action();
+      status = { text: done };
     } catch (e) {
       showError(e);
     }
@@ -70,13 +95,34 @@
 
   async function open(item: Snippet) {
     wantedId = item.id;
-    try {
-      await activate(item.id);
-      const done = item.kind === "other" ? "Showing" : "Copied";
-      status = { text: `${done} “${item.title}”` };
-    } catch (e) {
-      showError(e);
-    }
+    const done = item.kind === "other" ? "Showing" : "Copied";
+    await run(() => activate(item.id), `${done} “${item.title}”`);
+  }
+
+  /** Waits for the current search, so that a quick Enter uses its results. */
+  async function withSelected(action: (item: Snippet) => unknown) {
+    await searching;
+    const item = items?.find((item) => item.id === selectedId);
+    if (item) await action(item);
+  }
+
+  async function select(step: number) {
+    wantedId = moveSelection(items ?? [], selectedId, step);
+    await tick();
+    list
+      ?.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }
+
+  function page() {
+    const row = list?.querySelector("li");
+    if (!list || !row) return 1;
+    return Math.max(1, Math.floor(list.clientHeight / row.offsetHeight) - 1);
+  }
+
+  function toggle(tag: string) {
+    query = toggleTag(query, tag);
+    input.focus();
   }
 
   function showError(e: unknown) {
@@ -96,6 +142,8 @@
   function onkeydown(e: KeyboardEvent) {
     const action = actionFor(e);
     if (!action) return;
+    // The key still goes to the search box once it has focus.
+    if (action === "type") return input.focus();
     e.preventDefault();
     switch (action) {
       case "focus-search":
@@ -106,20 +154,28 @@
         query = "";
         return;
       case "up":
-        wantedId = moveSelection(items ?? [], selectedId, -1);
-        return;
+        return select(-1);
       case "down":
-        wantedId = moveSelection(items ?? [], selectedId, 1);
-        return;
-      case "activate": {
-        const item = items?.find((item) => item.id === selectedId);
-        if (item) open(item);
-      }
+        return select(1);
+      case "page-up":
+        return select(-page());
+      case "page-down":
+        return select(page());
+      case "activate":
+        return withSelected(open);
+      case "copy-path":
+        return withSelected((item) =>
+          run(() => copyPath(item.id), `Copied the path of “${item.title}”`),
+        );
+      case "reveal":
+        return withSelected((item) =>
+          run(() => reveal(item.id), `Showing “${item.title}”`),
+        );
     }
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onblur} />
 
 <main style:opacity={opacity / 100}>
   <TitleBar {pinned} bind:opacity onpin={togglePin} onerror={showError} />
@@ -154,7 +210,16 @@
   {:else if library?.state === "error"}
     <section><p>{library.message}</p></section>
   {:else}
-    <ul aria-label="Snippets">
+    {#if results?.chips.length}
+      <div class="chips" role="group" aria-label="Tags">
+        {#each results.chips as chip (chip.tag)}
+          <button aria-pressed={chip.active} onclick={() => toggle(chip.tag)}>
+            {chip.tag}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <ul aria-label="Snippets" bind:this={list}>
       {#each items as item (item.id)}
         <li>
           <button
@@ -164,7 +229,19 @@
             title={item.path}
             onclick={() => open(item)}
           >
-            <span>{item.title}</span>
+            {#if item.thumbnail}
+              <img
+                src="http://thumb.localhost/{item.thumbnail}"
+                alt=""
+                loading="lazy"
+              />
+            {/if}
+            <span class="title">{item.title}</span>
+            <span class="detail">
+              {item.folder === null
+                ? item.tags.join(" · ")
+                : item.folder || "top folder"}
+            </span>
             <span class="kind">{item.kind === "other" ? "reveal" : item.kind}</span>
           </button>
         </li>
@@ -180,6 +257,12 @@
           </li>
         {/if}
       {/each}
+      {#if results && results.total > results.snippets.length}
+        <li class="empty">
+          {results.snippets.length} of {results.total.toLocaleString()}. Keep typing
+          to narrow the list.
+        </li>
+      {/if}
     </ul>
   {/if}
 

@@ -1,14 +1,41 @@
 import type { Snippet } from "./api";
 
-export type Action = "focus-search" | "pin" | "clear" | "activate" | "up" | "down";
+export type Action =
+  | "focus-search"
+  | "type"
+  | "pin"
+  | "clear"
+  | "activate"
+  | "copy-path"
+  | "reveal"
+  | "up"
+  | "down"
+  | "page-up"
+  | "page-down";
 
 export function actionFor(e: KeyboardEvent): Action | undefined {
-  if (e.isComposing || e.altKey || e.shiftKey) return;
+  if (e.isComposing || e.altKey || e.metaKey) return;
   if (e.ctrlKey) {
-    if (e.key === "f") return "focus-search";
-    if (e.key === "p") return "pin";
+    if (e.repeat) return;
+    const key = e.key.toLowerCase();
+    if (e.shiftKey) {
+      if (key === "c") return "copy-path";
+      if (key === "o") return "reveal";
+      return;
+    }
+    if (key === "f") return "focus-search";
+    if (key === "p") return "pin";
     return;
   }
+
+  const target = e.target as Element;
+  // Other buttons handle their own Enter and Space. Rows follow the selection.
+  const onButton = !!target.closest?.("button:not(.row)");
+  if (e.key.length === 1) {
+    if (target.matches?.('input[type="search"]')) return;
+    return e.key === " " && onButton ? undefined : "type";
+  }
+  if (e.shiftKey) return;
   switch (e.key) {
     case "Escape":
       return "clear";
@@ -16,9 +43,13 @@ export function actionFor(e: KeyboardEvent): Action | undefined {
       return "up";
     case "ArrowDown":
       return "down";
+    case "PageUp":
+      return "page-up";
+    case "PageDown":
+      return "page-down";
     case "Enter":
-      // Let other buttons handle their own Enter. Rows follow the selection.
-      return (e.target as Element).closest?.("button:not(.row)") ? undefined : "activate";
+      // Holding the key must not copy, and count, again and again.
+      return onButton || e.repeat ? undefined : "activate";
   }
 }
 
@@ -30,7 +61,7 @@ export function keepSelection(items: Snippet[], id: string | undefined) {
 export function moveSelection(
   items: Snippet[],
   id: string | undefined,
-  step: 1 | -1,
+  step: number,
 ) {
   const index = items.findIndex((item) => item.id === id) + step;
   return items[Math.max(0, Math.min(items.length - 1, index))]?.id;
