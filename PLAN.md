@@ -79,7 +79,7 @@ Report unreadable locations without treating their contents as deleted. Apply th
 
 Both files live in `%APPDATA%\<identifier>`. They are separate so that the app never overwrites manual edits. Pin and opacity are kept in the webview's local storage, and window size and position by the Tauri window-state plugin; losing them is harmless.
 
-**`settings.json`** is edited by hand and read on each use, so edits apply without a restart. Opening it from the app creates it with defaults if absent. The app never rewrites it. If it is invalid, copying fails with the error until it is fixed, so a privacy setting is never silently ignored.
+**`settings.json`** is edited by hand and read on each use, so edits apply without a restart. Opening it from the app creates it with defaults if absent. The app never rewrites it. If it is invalid, copying fails with the error until it is fixed, so a privacy setting is never silently ignored. Unknown names count as invalid.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -119,6 +119,8 @@ A file deleted and recreated under another path, or moved to another drive and b
 | M2 — Find and copy | Search, chips, list, keyboard, actions and usage work. Order stays stable after a copy. Search feels instant with 5,000 files and background work does not block it. |
 | M3 — Manage | Text previews, properties, context menu, editor, root change and settings file work, including dialog focus and error states. |
 | M4 — Install | Per-user NSIS installer installs, upgrades without losing data and uninstalls. Desktop check repeated on the installed app, plus 150% scaling and keyboard-only use. |
+
+**Installer.** `bun run tauri build` writes it to `src-tauri/target/release/bundle/nsis`. The version comes from `src-tauri/Cargo.toml`; raise it for each release and run the new installer over the old one. It assumes WebView2 is present. Uninstalling keeps the library unless “Delete the application data” is ticked, and never touches the snippet folder.
 
 **Desktop check.** Pin and unpin over a normal and a maximized browser: the window stays on top only when pinned. Paste multiline text and a transparent PNG into Chrome, Firefox, Edge and Word. Confirm clipboard contents survive app exit, and that Win+V respects `excludeFromClipboardHistory`. Fix any M0 failure before M1. Pinning over exclusive fullscreen or elevated windows is not supported.
 

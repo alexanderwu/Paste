@@ -8,7 +8,8 @@ use std::{
 };
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", default)]
+// A misspelled name must not leave a privacy setting off unnoticed.
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
     pub exclude_from_clipboard_history: bool,
     pub trim_final_line_break: bool,
@@ -59,6 +60,7 @@ mod tests {
         assert!(!parse("{}").unwrap().exclude_from_clipboard_history);
         let on = parse("\u{feff}{\"excludeFromClipboardHistory\": true}").unwrap();
         assert!(on.exclude_from_clipboard_history);
+        assert!(parse("{\"excludeFromClipboardHistry\": true}").is_err());
     }
 
     #[test]
