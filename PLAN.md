@@ -84,7 +84,7 @@ Both files live in `%APPDATA%\<identifier>`. They are separate so that the app n
 | Setting | Default | Effect |
 |---|---|---|
 | `excludeFromClipboardHistory` | `false` | When `true`, keeps copied text, images and paths out of Win+V history |
-| `trimFinalLineBreak` | `false` | Removes one final line break when copying text |
+| `trimFinalLineBreak` | `true` | Removes one final line break when copying text |
 | `editor` | `null` | Full path to an `.exe`; `null` uses the `.txt` default |
 
 **`library.json`** is written only by the app.

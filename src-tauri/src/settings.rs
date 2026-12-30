@@ -7,13 +7,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 // A misspelled name must not leave a privacy setting off unnoticed.
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
     pub exclude_from_clipboard_history: bool,
     pub trim_final_line_break: bool,
     pub editor: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            exclude_from_clipboard_history: false,
+            trim_final_line_break: true,
+            editor: None,
+        }
+    }
 }
 
 /// Read on every use, so that edits apply at once.
@@ -61,6 +71,16 @@ mod tests {
         let on = parse("\u{feff}{\"excludeFromClipboardHistory\": true}").unwrap();
         assert!(on.exclude_from_clipboard_history);
         assert!(parse("{\"excludeFromClipboardHistry\": true}").is_err());
+    }
+
+    #[test]
+    fn final_line_break_is_trimmed_unless_turned_off() {
+        assert!(parse("{}").unwrap().trim_final_line_break);
+        assert!(
+            !parse("{\"trimFinalLineBreak\": false}")
+                .unwrap()
+                .trim_final_line_break
+        );
     }
 
     #[test]

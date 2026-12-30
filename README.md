@@ -38,7 +38,7 @@ Open the settings file from the menu at the top left, or with Ctrl+,. Changes ap
 | Setting | Default | Effect |
 |---|---|---|
 | `excludeFromClipboardHistory` | `false` | Keeps copied snippets out of the Win+V history |
-| `trimFinalLineBreak` | `false` | Removes one final line break when copying text |
+| `trimFinalLineBreak` | `true` | Removes one final line break when copying text |
 | `editor` | `null` | Full path to the `.exe` used for Ctrl+E. If `null`, Paste uses your default `.txt` editor, then Notepad |
 
 Settings and the library (titles, tags and usage) are stored in `%APPDATA%\dev.alex.paste`. Paste never changes your snippet files.
